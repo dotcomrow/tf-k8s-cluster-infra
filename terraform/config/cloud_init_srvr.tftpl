@@ -7084,6 +7084,100 @@ write_files:
                   server: nfs-server.nfs-system.svc.cluster.local
                   path: /export
       ---
+      # Remove terminal provisioner pods that a kubelet failed to finalize.
+      # The guard requires a healthy replacement before any force deletion.
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: nfs-client-provisioner-janitor
+        namespace: nfs-system
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: nfs-client-provisioner-janitor
+        namespace: nfs-system
+      rules:
+        - apiGroups: [""]
+          resources: ["pods"]
+          verbs: ["get", "list", "delete"]
+        - apiGroups: ["apps"]
+          resources: ["deployments"]
+          resourceNames: ["nfs-client-provisioner"]
+          verbs: ["get"]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: nfs-client-provisioner-janitor
+        namespace: nfs-system
+      subjects:
+        - kind: ServiceAccount
+          name: nfs-client-provisioner-janitor
+          namespace: nfs-system
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: Role
+        name: nfs-client-provisioner-janitor
+      ---
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: nfs-client-provisioner-janitor
+        namespace: nfs-system
+      spec:
+        schedule: "*/15 * * * *"
+        concurrencyPolicy: Forbid
+        successfulJobsHistoryLimit: 1
+        failedJobsHistoryLimit: 2
+        jobTemplate:
+          spec:
+            ttlSecondsAfterFinished: 300
+            template:
+              spec:
+                serviceAccountName: nfs-client-provisioner-janitor
+                restartPolicy: Never
+                initContainers:
+                  - name: require-healthy-replacement
+                    image: registry.k8s.io/kubectl@sha256:9cd9070def4060229de73314aef753caff194eebe2ca1f04d21f22320932c0c0
+                    imagePullPolicy: IfNotPresent
+                    args:
+                      - -n
+                      - nfs-system
+                      - wait
+                      - --for=condition=Available
+                      - deployment/nfs-client-provisioner
+                      - --timeout=0s
+                    resources:
+                      requests:
+                        cpu: "10m"
+                        memory: "32Mi"
+                      limits:
+                        cpu: "100m"
+                        memory: "64Mi"
+                containers:
+                  - name: janitor
+                    image: registry.k8s.io/kubectl@sha256:9cd9070def4060229de73314aef753caff194eebe2ca1f04d21f22320932c0c0
+                    imagePullPolicy: IfNotPresent
+                    args:
+                      - -n
+                      - nfs-system
+                      - delete
+                      - pods
+                      - --selector=app=nfs-client-provisioner
+                      - --field-selector=status.phase=Failed
+                      - --force
+                      - --grace-period=0
+                      - --wait=false
+                      - --ignore-not-found=true
+                    resources:
+                      requests:
+                        cpu: "10m"
+                        memory: "32Mi"
+                      limits:
+                        cpu: "100m"
+                        memory: "64Mi"
+      ---
       # StorageClass to use the provisioner
       apiVersion: storage.k8s.io/v1
       kind: StorageClass
