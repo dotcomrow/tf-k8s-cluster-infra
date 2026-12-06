@@ -9,7 +9,11 @@ resource "google_storage_bucket" "free_tier_safe_bucket" {
   name     = var.bucket_name
   location = var.region
   project  = google_project.infra.project_id
-  force_destroy = true
+  force_destroy = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
 
   storage_class = "STANDARD"
 
@@ -43,12 +47,9 @@ resource "google_storage_bucket_iam_member" "bucket_object_admin" {
 #   member  = "serviceAccount:${google_service_account.gcsfuse.email}"
 # }
 
-# Generate and store a key locally
+# The generated credential is sensitive and stored in Terraform state.
 resource "google_service_account_key" "gcsfuse_key" {
   service_account_id = google_service_account.gcsfuse.name
-  keepers = {
-    last_updated = timestamp()
-  }
   private_key_type = "TYPE_GOOGLE_CREDENTIALS_FILE"
 }
 

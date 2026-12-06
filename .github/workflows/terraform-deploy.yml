@@ -19,6 +19,8 @@ on:
           - rebuild-vms
           - destroy-all
           - apply-patch
+          - create-gcsfuse
+          - complete-gcsfuse-storage
           - state-cleanup
           - state-remove
       target_resource:
@@ -325,6 +327,101 @@ jobs:
           echo "Created targeted run: $RUN_ID"
           echo "Target: $TARGET_RESOURCE"
           echo "Auto-apply: disabled; inspect and confirm the plan in HCP Terraform."
+
+      - name: Create only the selected GCS FUSE resources
+        if: contains(fromJson('["create-gcsfuse", "complete-gcsfuse-storage"]'), env.MODE)
+        env:
+          CONFIGURATION_VERSION_ID: ${{ steps.upload.outputs.configuration_version_id }}
+        run: |
+          set -euo pipefail
+
+          WORKSPACE_NAME="${GITHUB_REPOSITORY#*/}"
+          WORKSPACE_URL="https://app.terraform.io/app/$TF_CLOUD_ORGANIZATION/workspaces/$WORKSPACE_NAME"
+          API_URL=https://app.terraform.io/api/v2
+          TARGETS='[
+            "google_storage_bucket.free_tier_safe_bucket",
+            "google_storage_bucket_iam_member.bucket_object_admin"
+          ]'
+          if [[ "$MODE" == create-gcsfuse ]]; then
+            TARGETS=$(jq -c '. + ["google_service_account.gcsfuse", "google_service_account_key.gcsfuse_key"]' <<<"$TARGETS")
+          fi
+
+          hcp() {
+            curl --fail --silent --show-error --max-time 30 \
+              --header "Authorization: Bearer $TF_API_TOKEN" \
+              --header "Content-Type: application/vnd.api+json" "$@"
+          }
+
+          WORKSPACE_ID=$(hcp "$API_URL/organizations/$TF_CLOUD_ORGANIZATION/workspaces/$WORKSPACE_NAME" | jq -er '.data.id')
+          [[ "$CONFIGURATION_VERSION_ID" == cv-* ]]
+          PAYLOAD=$(jq -n \
+            --arg workspace "$WORKSPACE_ID" \
+            --arg config "$CONFIGURATION_VERSION_ID" \
+            --arg sha "$GITHUB_SHA" \
+            --argjson targets "$TARGETS" \
+            '{data: {
+              type: "runs",
+              attributes: {
+                message: ("Create-only GCS FUSE rollout at " + $sha),
+                "auto-apply": false,
+                "plan-only": false,
+                "is-destroy": false,
+                "target-addrs": $targets
+              },
+              relationships: {
+                workspace: {data: {type: "workspaces", id: $workspace}},
+                "configuration-version": {data: {type: "configuration-versions", id: $config}}
+              }
+            }}')
+          RUN_ID=$(hcp --data "$PAYLOAD" "$API_URL/runs" | jq -er '.data.id')
+          echo "HCP Terraform run: $WORKSPACE_URL/runs/$RUN_ID"
+
+          wait_for_run() {
+            local stage=$1
+            local status
+            for _ in $(seq 1 120); do
+              RUN=$(hcp "$API_URL/runs/$RUN_ID")
+              status=$(jq -er '.data.attributes.status' <<<"$RUN")
+              if [[ "$stage" == plan ]]; then
+                if jq -e '.data.attributes.actions["is-confirmable"] == true' <<<"$RUN" >/dev/null; then
+                  return 0
+                fi
+              elif [[ "$status" == applied ]]; then
+                return 0
+              fi
+              case "$status" in
+                canceled|discarded|errored|force_canceled|planned_and_finished|policy_hard_failed|policy_soft_failed|policy_override|tf_policy_override)
+                  echo "HCP run stopped with status: $status" >&2
+                  return 1
+                  ;;
+              esac
+              sleep 5
+            done
+            echo "Timed out waiting for $stage. Last HCP run status: $status" >&2
+            return 1
+          }
+
+          wait_for_run plan
+          PLAN_ID=$(jq -er '.data.relationships.plan.data.id' <<<"$RUN")
+          hcp --location "$API_URL/plans/$PLAN_ID/json-output" | jq -e --argjson targets "$TARGETS" '
+            (.resource_changes | type == "array") and
+            ((.deferred_changes // []) | length == 0) and
+            ((.resource_drift // []) | length == 0) and
+            ((.action_invocations // []) | length == 0) and
+            all(.resource_changes[]; .previous_address == null and .change.importing == null) and
+            ([.resource_changes[] | select(.change.actions != ["no-op"]) | {address, actions: .change.actions}]
+              | sort_by(.address)) ==
+            ($targets | sort | map({address: ., actions: ["create"]}))
+          ' >/dev/null || {
+            echo "Plan rejected. Apply requires exactly the selected creates, with no drift, moves, imports, or other actions." >&2
+            exit 1
+          }
+
+          echo "Validated plan $PLAN_ID. Expected creates and zero other actions:"
+          jq -r '.[]' <<<"$TARGETS"
+          hcp --request POST --data '{}' "$API_URL/runs/$RUN_ID/actions/apply" >/dev/null
+          wait_for_run apply
+          echo "HCP Terraform applied the selected GCS FUSE creates."
 
       - name: Trigger Terraform Apply
         if: contains(fromJson('["apply-all", "apply-vms", "rebuild-all", "rebuild-vms"]'), env.MODE)
