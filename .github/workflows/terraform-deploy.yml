@@ -20,6 +20,7 @@ on:
           - destroy-all
           - apply-patch
           - create-gcsfuse
+          - complete-gcsfuse-storage
           - state-cleanup
           - state-remove
       target_resource:
@@ -327,8 +328,8 @@ jobs:
           echo "Target: $TARGET_RESOURCE"
           echo "Auto-apply: disabled; inspect and confirm the plan in HCP Terraform."
 
-      - name: Create only the four GCS FUSE resources
-        if: ${{ github.event.inputs.mode == 'create-gcsfuse' }}
+      - name: Create only the selected GCS FUSE resources
+        if: contains(fromJson('["create-gcsfuse", "complete-gcsfuse-storage"]'), env.MODE)
         env:
           CONFIGURATION_VERSION_ID: ${{ steps.upload.outputs.configuration_version_id }}
         run: |
@@ -338,11 +339,12 @@ jobs:
           WORKSPACE_URL="https://app.terraform.io/app/$TF_CLOUD_ORGANIZATION/workspaces/$WORKSPACE_NAME"
           API_URL=https://app.terraform.io/api/v2
           TARGETS='[
-            "google_service_account.gcsfuse",
-            "google_service_account_key.gcsfuse_key",
             "google_storage_bucket.free_tier_safe_bucket",
             "google_storage_bucket_iam_member.bucket_object_admin"
           ]'
+          if [[ "$MODE" == create-gcsfuse ]]; then
+            TARGETS=$(jq -c '. + ["google_service_account.gcsfuse", "google_service_account_key.gcsfuse_key"]' <<<"$TARGETS")
+          fi
 
           hcp() {
             curl --fail --silent --show-error --max-time 30 \
@@ -411,14 +413,15 @@ jobs:
               | sort_by(.address)) ==
             ($targets | sort | map({address: ., actions: ["create"]}))
           ' >/dev/null || {
-            echo "Plan rejected. Apply requires exactly the four expected creates, with no drift, moves, imports, or other actions." >&2
+            echo "Plan rejected. Apply requires exactly the selected creates, with no drift, moves, imports, or other actions." >&2
             exit 1
           }
 
-          echo "Validated plan $PLAN_ID: four expected creates, zero other actions."
+          echo "Validated plan $PLAN_ID. Expected creates and zero other actions:"
+          jq -r '.[]' <<<"$TARGETS"
           hcp --request POST --data '{}' "$API_URL/runs/$RUN_ID/actions/apply" >/dev/null
           wait_for_run apply
-          echo "HCP Terraform applied the four GCS FUSE creates."
+          echo "HCP Terraform applied the selected GCS FUSE creates."
 
       - name: Trigger Terraform Apply
         if: contains(fromJson('["apply-all", "apply-vms", "rebuild-all", "rebuild-vms"]'), env.MODE)
