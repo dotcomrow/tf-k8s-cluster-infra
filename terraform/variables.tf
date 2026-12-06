@@ -690,7 +690,7 @@ variable "apis" {
 variable "bucket_name" {
   description = "Name of the GCS bucket (if/when bucket resources are enabled)."
   type        = string
-  default     = "proxmox-gcsfuse-bucket"
+  default     = "proxmox-gcsfuse-stor-bkt"
 }
 
 variable "retention_days" {
