@@ -684,6 +684,7 @@ variable "apis" {
     "secretmanager.googleapis.com", # Required for secret sync
     "logging.googleapis.com",       # Optional, for better visibility
     "monitoring.googleapis.com",    # Vault sync delivery alerts
+    "androidpublisher.googleapis.com",
   ]
 }
 
