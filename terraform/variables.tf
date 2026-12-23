@@ -193,7 +193,7 @@ variable "VAULT_VERSION" {
 variable "OPENOBSERVE_IMAGE_TAG" {
   description = "OpenObserve image tag to deploy."
   type        = string
-  default     = "v0.92.2"
+  default     = "v1.3.0-rc3"
 }
 
 variable "OPENOBSERVE_CHART_VERSION" {
