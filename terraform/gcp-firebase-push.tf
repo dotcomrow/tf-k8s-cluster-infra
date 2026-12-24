@@ -1,8 +1,17 @@
+provider "google-beta" {
+  alias                 = "firebase"
+  region                = var.region
+  project               = google_project.infra.project_id
+  billing_project       = google_project.infra.project_id
+  user_project_override = true
+}
+
 resource "google_project_service" "firebase_push" {
   for_each = toset([
     "firebase.googleapis.com",
     "firebaseinstallations.googleapis.com",
     "fcm.googleapis.com",
+    "serviceusage.googleapis.com",
   ])
 
   project            = google_project.infra.project_id
@@ -11,14 +20,14 @@ resource "google_project_service" "firebase_push" {
 }
 
 resource "google_firebase_project" "push" {
-  provider = google-beta.infra
+  provider = google-beta.firebase
   project  = google_project.infra.project_id
 
   depends_on = [google_project_service.firebase_push]
 }
 
 resource "google_firebase_android_app" "internal_preview" {
-  provider     = google-beta.infra
+  provider     = google-beta.firebase
   project      = google_firebase_project.push.project
   display_name = "Suncoast Internal Preview"
   package_name = "systems.suncoast.internal.preview"
@@ -27,7 +36,7 @@ resource "google_firebase_android_app" "internal_preview" {
 }
 
 data "google_firebase_android_app_config" "internal_preview" {
-  provider = google-beta.infra
+  provider = google-beta.firebase
   project  = google_firebase_project.push.project
   app_id   = google_firebase_android_app.internal_preview.app_id
 }
