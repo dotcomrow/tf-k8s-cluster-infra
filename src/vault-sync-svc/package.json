@@ -15,7 +15,7 @@
         "node": ">=16.0.0"
     },
     "author": "Chris Lyons",
-    "license": "Apache-2.0",
+    "license": "AGPL-3.0-only",
     "dependencies": {
         "express": "^4.22.3",
         "@google-cloud/bigquery": "^9.1.0",
